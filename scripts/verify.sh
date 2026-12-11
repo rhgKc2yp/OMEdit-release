@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Run inside org.kde.Sdk//6.11, with only the unpacked bundle on the app path.
+# Run inside org.kde.Sdk//6.11 with the LLVM 22 SDK extension installed.
 set -euo pipefail
 bundle_dir="$(realpath "${1:?usage: verify.sh /path/to/omedit}")"
+. /usr/lib/sdk/llvm22/enable.sh
 . "$bundle_dir/libexec/environment"
+# Reject any compiler shim or accidental use of the SDK GCC toolchain.
+for compiler in clang clang++; do
+    test "$(command -v "$compiler")" = "/usr/lib/sdk/llvm22/bin/$compiler"
+    "$compiler" --version
+done
 failed=0
 checked=0
 while IFS= read -r -d '' path; do
@@ -66,6 +72,28 @@ for kind in fmi ssp; do
     grep -F 'flatparkUnexpectedAttribute' "$kind-schema.log"
 done
 echo 'FMI/SSP schema validation checks passed.'
+
+cat > compilers.mos <<'EOF'
+getCompiler();
+getCXXCompiler();
+EOF
+omc compilers.mos | tee compilers.log
+grep -Fx '"clang"' compilers.log
+grep -Fx '"clang++ -std=c++17"' compilers.log
+
+# Check that the CPU OpenMP development files work with the real Clang.
+cat > openmp.cpp <<'EOF'
+#include <omp.h>
+int main() {
+    int threads = 0;
+    #pragma omp parallel reduction(+:threads)
+    { threads += 1; }
+    return threads == omp_get_max_threads() ? 0 : 1;
+}
+EOF
+clang++ -fopenmp=libomp -I"$OPENMODELICAHOME/include/omp" \
+    -L"$OPENMODELICAHOME/lib/x86_64-linux-gnu" openmp.cpp -o openmp
+OMP_NUM_THREADS=2 OMP_DYNAMIC=FALSE ./openmp
 
 cat > smoke.mos <<'EOF'
 loadString("model Decay Real x(start=1, fixed=true); equation der(x)=-x; end Decay;");

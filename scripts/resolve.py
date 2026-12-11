@@ -20,7 +20,7 @@ DEBIAN_PACKAGES = ["libicu76", "libblas3", "liblapack3", "libomniorb4-3t64",
                    "libdouble-conversion3", "libmd4c0", "libboost1.83-dev",
                    "libboost-atomic1.83.0", "libboost-filesystem1.83.0",
                    "libboost-serialization1.83.0", "libboost-program-options1.83.0",
-                   "libomp5-19"]
+                   "libomp5-19", "libomp-19-dev"]
 
 
 def fetch(url):
@@ -98,6 +98,7 @@ def resolve(version=None):
                 "sha256": record["SHA256"], "size": int(record["Size"])})
     result["baseapp"] = flatpak_input("app/io.qt.qtwebengine.BaseApp/x86_64/6.11")
     result["sdk"] = flatpak_input("runtime/org.kde.Sdk/x86_64/6.11")
+    result["llvm"] = flatpak_input("runtime/org.freedesktop.Sdk.Extension.llvm22/x86_64/25.08")
     # A recipe change must generate a rebuild, too. Package-index hashes are
     # recorded for provenance but unrelated uploads must not trigger releases.
     recipe = hashlib.sha256()

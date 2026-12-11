@@ -104,14 +104,15 @@ def configure_cpp(upstream):
                 "BOOST_LIBS": "$(OMHOME)/lib/x86_64-linux-gnu",
                 "BOOST_INCLUDE": "$(OMHOME)/include",
                 "LAPACK_LIBS": "$(OMHOME)/lib",
-                # The bundle's clang++ launcher dispatches to SDK g++.
-                "OPENMP_FLAGS": "-fopenmp",
+                # The LLVM SDK extension does not include the OpenMP runtime.
+                "OPENMP_FLAGS": '-fopenmp=libomp -I"$(OMHOME)/include/omp" -L"$(OMHOME)/lib/x86_64-linux-gnu"',
             }.items():
                 content, count = re.subn(rf"^{key}=.*$", f"{key}={value}", content, flags=re.M)
                 if count != 1:
                     raise ValueError(f"unexpected C++ configuration: {key}")
         path.write_text(content)
     libraries = upstream / "lib/x86_64-linux-gnu"
+    (libraries / "libomp.so").symlink_to("libomp.so.5")
     for name in ["filesystem", "serialization", "program_options"]:
         target, = libraries.glob(f"libboost_{name}.so.*")
         (libraries / f"libboost_{name}.so").symlink_to(target.name)
@@ -149,7 +150,9 @@ def assemble(lock, output):
             source = unpack / "usr/lib/x86_64-linux-gnu"
             dest = upstream / "lib/x86_64-linux-gnu"
             dest.mkdir(parents=True, exist_ok=True)
-            for path in source.glob("*.so*"):
+            # The OpenMP development package contains offloading tools and
+            # links into LLVM. Only its CPU header is needed here.
+            for path in source.glob("*.so*") if package["name"] != "libomp-19-dev" else ():
                 qt5 = {"libqt5core5t64": "libQt5Core.so.",
                        "libqt5gui5t64": "libQt5Gui.so.",
                        "libqt5widgets5t64": "libQt5Widgets.so."}.get(package["name"])
@@ -178,6 +181,10 @@ def assemble(lock, output):
                     shutil.copy2(plugins / name, target / name)
             if package["name"] == "libboost1.83-dev":
                 shutil.copytree(unpack / "usr/include/boost", upstream / "include/boost", symlinks=True)
+            if package["name"] == "libomp-19-dev":
+                target = upstream / "include/omp"
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(unpack / "usr/lib/llvm-19/lib/clang/19/include/omp.h", target / "omp.h")
             doc = unpack / "usr/share/doc"
             if doc.exists():
                 shutil.copytree(doc, upstream / "share/doc", dirs_exist_ok=True, symlinks=True)
@@ -196,7 +203,7 @@ def assemble(lock, output):
         sources.append(f"{item['sha256']}\t-\t{item['url']}\tPackages index")
     for item in lock["packages"]:
         sources.append(f"{item['sha256']}\t{item['size']}\t{item['url']}\t{item['name']} {item['version']}")
-    for kind in ["baseapp", "sdk"]:
+    for kind in ["baseapp", "sdk", "llvm"]:
         item = lock[kind]
         sources.append(f"{item['commit']}\t-\t{item['url']}\tOSTree {item['ref']}")
     (output / "SOURCES").write_text("\n".join(sources) + "\n")

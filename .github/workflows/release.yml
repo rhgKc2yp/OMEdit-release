@@ -56,11 +56,11 @@ jobs:
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Install the pinned BaseApp and verification SDK
+      - name: Install the pinned BaseApp, verification SDK and LLVM extension
         if: steps.resolve.outputs.build == 'true'
         run: |
           set -euo pipefail
-          for component in baseapp sdk; do
+          for component in baseapp sdk llvm; do
             ref=$(jq -r ".$component.ref" build/inputs.lock.json)
             commit=$(jq -r ".$component.commit" build/inputs.lock.json)
             sudo flatpak install --system -y --noninteractive flathub "$ref"
