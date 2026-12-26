@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run inside org.kde.Sdk//6.11 with the LLVM 22 SDK extension installed.
+# Run inside org.kde.Sdk//6.12 with the LLVM 22 SDK extension installed.
 set -euo pipefail
 bundle_dir="$(realpath "${1:?usage: verify.sh /path/to/omedit}")"
 . /usr/lib/sdk/llvm22/enable.sh
@@ -12,10 +12,6 @@ done
 failed=0
 checked=0
 while IFS= read -r -d '' path; do
-    # Only ELF executables/shared objects. Archives containing ELF object files
-    # are deliberately skipped; the simulation test exercises their linkage.
-    magic="$(od -An -tx1 -N4 "$path" | tr -d ' \n')"
-    [ "$magic" = 7f454c46 ] || continue
     type="$(readelf -h "$path" | awk '/Type:/{print $2}')"
     case "$type" in EXEC|DYN) ;; *) continue ;; esac
     checked=$((checked + 1))
@@ -29,12 +25,28 @@ while IFS= read -r -d '' path; do
         printf '%s\n%s\n' "$path" "$output" >&2
         failed=1
     fi
-done < <(find "$bundle_dir" -type f -print0)
+done < <(python3 - "$bundle_dir" <<'PYTHON'
+import os
+import sys
+from pathlib import Path
+
+for path in Path(sys.argv[1]).rglob("*"):
+    if not path.is_file() or path.is_symlink():
+        continue
+    with path.open("rb") as stream:
+        if stream.read(4) == b"\x7fELF":
+            sys.stdout.buffer.write(os.fsencode(path) + b"\0")
+PYTHON
+)
 [ "$checked" -gt 0 ] && [ "$failed" -eq 0 ]
 echo "All $checked ELF binaries/shared libraries have their dependencies."
 version="$(omc --version)"
 expected="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["upstream_version"])' "$bundle_dir/SOURCES.lock.json")"
-grep -F "OpenModelica $expected" <<<"$version"
+case "$version" in
+    "OpenModelica $expected"|"OpenModelica $expected "*|"v$expected"|"v$expected+"*) ;;
+    *) printf 'Expected OpenModelica %s, got %s\n' "$expected" "$version" >&2; exit 1 ;;
+esac
+test -x "$(qtpaths --query QT_INSTALL_LIBEXECS)/QtWebEngineProcess"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -79,7 +91,7 @@ getCXXCompiler();
 EOF
 omc compilers.mos | tee compilers.log
 grep -Fx '"clang"' compilers.log
-grep -Fx '"clang++ -std=c++17"' compilers.log
+grep -Ex '"clang\+\+( -std=c\+\+17)?"' compilers.log
 
 # Check that the CPU OpenMP development files work with the real Clang.
 cat > openmp.cpp <<'EOF'

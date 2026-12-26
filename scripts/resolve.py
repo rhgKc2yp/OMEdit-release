@@ -16,11 +16,12 @@ OM_PACKAGES = ["omc", "omc-common", "libomc", "libomcsimulation", "libomccpp", "
                "libomplot", "libomsimulator", "omsimulator", "libomsensplugin", "omlibrary"]
 DEBIAN_PACKAGES = ["libicu76", "libblas3", "liblapack3", "libomniorb4-3t64",
                    "libomnithread4", "libopenscenegraph161", "libopenthreads21",
-                   "libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
-                   "libdouble-conversion3", "libmd4c0", "libboost1.83-dev",
+                   "libboost1.83-dev",
                    "libboost-atomic1.83.0", "libboost-filesystem1.83.0",
                    "libboost-serialization1.83.0", "libboost-program-options1.83.0",
                    "libomp5-19", "libomp-19-dev"]
+QT5_PACKAGES = ["libqt5core5t64", "libqt5gui5t64", "libqt5widgets5t64",
+                "libdouble-conversion3", "libmd4c0"]
 
 
 def fetch(url):
@@ -89,16 +90,20 @@ def resolve(version=None):
     deb_index, deb_source = packages(f"{debian}/dists/trixie/main/binary-amd64/Packages.gz")
     result = {"format": 1, "upstream_version": version, "arch": "x86_64",
               "suite": "trixie", "indexes": [om_source, deb_source], "packages": []}
+    debian_packages = DEBIAN_PACKAGES.copy()
+    if "libhdf5-310" in om_index["libomc"]["Depends"]:
+        debian_packages.extend(["libhdf5-310", "libsz2", "libaec0"])
+    if "libqt5core5t64" in om_index["libomsensplugin"]["Depends"]:
+        debian_packages.extend(QT5_PACKAGES)
     for names, index, origin, kind in [(OM_PACKAGES, om_index, base, "openmodelica"),
-                                       (DEBIAN_PACKAGES, deb_index, debian, "debian")]:
+                                       (debian_packages, deb_index, debian, "debian")]:
         for name in names:
             record = index[name]
             result["packages"].append({"name": name, "version": record["Version"],
                 "kind": kind, "url": f"{origin}/{record['Filename']}",
                 "sha256": record["SHA256"], "size": int(record["Size"])})
-    result["baseapp"] = flatpak_input("app/io.qt.qtwebengine.BaseApp/x86_64/6.11")
-    result["sdk"] = flatpak_input("runtime/org.kde.Sdk/x86_64/6.11")
-    result["llvm"] = flatpak_input("runtime/org.freedesktop.Sdk.Extension.llvm22/x86_64/25.08")
+    result["sdk"] = flatpak_input("runtime/org.kde.Sdk/x86_64/6.12")
+    result["llvm"] = flatpak_input("runtime/org.freedesktop.Sdk.Extension.llvm22/x86_64/26.08")
     # A recipe change must generate a rebuild, too. Package-index hashes are
     # recorded for provenance but unrelated uploads must not trigger releases.
     recipe = hashlib.sha256()

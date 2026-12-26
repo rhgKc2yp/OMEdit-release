@@ -56,11 +56,11 @@ jobs:
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Install the pinned BaseApp, verification SDK and LLVM extension
+      - name: Install the pinned verification SDK and LLVM extension
         if: steps.resolve.outputs.build == 'true'
         run: |
           set -euo pipefail
-          for component in baseapp sdk llvm; do
+          for component in sdk llvm; do
             ref=$(jq -r ".$component.ref" build/inputs.lock.json)
             commit=$(jq -r ".$component.commit" build/inputs.lock.json)
             sudo flatpak install --system -y --noninteractive flathub "$ref"
@@ -74,7 +74,7 @@ jobs:
         if: steps.resolve.outputs.build == 'true'
         run: |
           dbus-run-session -- flatpak run --unshare=network --filesystem="$PWD" \
-            --command=bash org.kde.Sdk//6.11 "$PWD/scripts/verify.sh" "$PWD/build/omedit"
+            --command=bash org.kde.Sdk//6.12 "$PWD/scripts/verify.sh" "$PWD/build/omedit"
       - name: Package and retest the archive after extraction
         if: steps.resolve.outputs.build == 'true'
         run: |
@@ -82,7 +82,7 @@ jobs:
           mkdir -p build/archive-test
           tar --no-same-owner -xzf dist/omedit-*-x86_64.tar.gz -C build/archive-test
           dbus-run-session -- flatpak run --unshare=network --filesystem="$PWD" \
-            --command=bash org.kde.Sdk//6.11 "$PWD/scripts/verify.sh" "$PWD/build/archive-test/omedit"
+            --command=bash org.kde.Sdk//6.12 "$PWD/scripts/verify.sh" "$PWD/build/archive-test/omedit"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.resolve.outputs.build == 'true'
         with:
@@ -153,7 +153,7 @@ jobs:
             --target "$GITHUB_SHA" \
             --draft \
             --title "OMEdit ${RELEASE_TAG#v}" \
-            --notes "Community bundle of official OpenModelica binaries for KDE SDK 6.11. SOURCES and SOURCES.lock.json identify each component, package hash, and exact Flathub commit. Recipe: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA. Validation: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
+            --notes "Community bundle of official OpenModelica binaries for KDE SDK 6.12. SOURCES and SOURCES.lock.json identify each component, package hash, and exact Flathub commit. Recipe: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA. Validation: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
             omedit-*.tar.gz \
             omedit-*.sha256 \
             SOURCES \

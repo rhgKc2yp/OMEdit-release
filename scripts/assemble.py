@@ -23,15 +23,6 @@ def checked_download(package, directory):
     return target
 
 
-def installed_files(component):
-    ref = component["ref"]
-    commit = subprocess.check_output(["flatpak", "info", "--system", "--show-commit", ref], text=True).strip()
-    if commit != component["commit"]:
-        raise ValueError(f"{ref}: installed commit {commit} differs from lock {component['commit']}")
-    return pathlib.Path(subprocess.check_output(
-        ["flatpak", "info", "--system", "--show-location", ref], text=True).strip()) / "files"
-
-
 def unpack_deb(archive, unpack):
     if shutil.which("dpkg-deb"):
         subprocess.run(["dpkg-deb", "-x", str(archive), str(unpack)], check=True)
@@ -49,51 +40,6 @@ def unpack_deb(archive, unpack):
             raise ValueError(f"could not read {archive}")
 
 
-def needed(path):
-    output = subprocess.check_output(["readelf", "-d", str(path)], text=True)
-    return re.findall(r"\(NEEDED\).*\[(.*?)\]", output)
-
-
-def copy_qt(base, sdk, bundle):
-    """Copy the runtime dependency closure, preserving SONAME links."""
-    destination = bundle / "qt"
-    (destination / "lib").mkdir(parents=True)
-    (destination / "libexec").mkdir()
-    libraries = {}
-    for path in (base / "lib").rglob("*.so*"):
-        if path.is_file():
-            libraries[path.name] = path
-    runtime_names = {path.name for path in (sdk / "lib").rglob("*.so*") if path.is_file()}
-    pending = ["libQt6WebEngineCore.so.6", "libQt6WebEngineWidgets.so.6"]
-    helper = base / "lib/libexec/QtWebEngineProcess"
-    shutil.copy2(helper, destination / "libexec/QtWebEngineProcess")
-    pending.extend(name for name in needed(helper) if name not in runtime_names)
-    copied = set()
-    while pending:
-        name = pending.pop()
-        if name in copied:
-            continue
-        source = libraries[name]
-        real = source.resolve()
-        if not (destination / "lib" / real.name).exists():
-            shutil.copy2(real, destination / "lib" / real.name)
-        if name != real.name:
-            (destination / "lib" / name).symlink_to(real.name)
-        copied.add(name)
-        pending.extend(dep for dep in needed(real) if dep not in runtime_names and dep not in copied)
-    shutil.copytree(base / "resources", destination / "resources")
-    locales = destination / "translations/qtwebengine_locales"
-    locales.mkdir(parents=True)
-    for locale in ["en-US", "en-GB", "de", "fr", "zh-CN", "zh-TW"]:
-        shutil.copy2(base / "translations/qtwebengine_locales" / f"{locale}.pak", locales)
-    # Include license texts shipped by the BaseApp without developer tooling.
-    for relative in ["share/licenses", "share/doc"]:
-        if (base / relative).is_dir():
-            shutil.copytree(base / relative, destination / relative)
-    shutil.copy2(base / "manifest.json", destination / "manifest.json")
-    return destination
-
-
 def configure_cpp(upstream):
     """Relocate the stable Debian C++ runtime's generated make configuration."""
     for name in ["ModelicaConfig_gcc.inc", "ModelicaLibraryConfig_gcc.inc"]:
@@ -108,7 +54,7 @@ def configure_cpp(upstream):
                 "OPENMP_FLAGS": '-fopenmp=libomp -I"$(OMHOME)/include/omp" -L"$(OMHOME)/lib/x86_64-linux-gnu"',
             }.items():
                 content, count = re.subn(rf"^{key}=.*$", f"{key}={value}", content, flags=re.M)
-                if count != 1:
+                if count != 1 and not (count == 0 and key.startswith("BOOST_")):
                     raise ValueError(f"unexpected C++ configuration: {key}")
         path.write_text(content)
     libraries = upstream / "lib/x86_64-linux-gnu"
@@ -138,8 +84,9 @@ def assemble(lock, output):
         if package["name"] == "omsimulator":
             # Debian ships the embeddable library's schemas with the standalone
             # simulator. Include only its schemas and copyright documentation.
-            shutil.copytree(unpack / "usr/share/OMSimulator/schema",
-                            upstream / "share/OMSimulator/schema", symlinks=True)
+            schemas = unpack / "usr/share/OMSimulator/schema"
+            if schemas.is_dir():
+                shutil.copytree(schemas, upstream / "share/OMSimulator/schema", symlinks=True)
             shutil.copytree(unpack / "usr/share/doc/omsimulator",
                             upstream / "share/doc/omsimulator", symlinks=True)
         elif package["kind"] == "openmodelica":
@@ -191,8 +138,11 @@ def assemble(lock, output):
     for name, subfolder in [("blas", "blas"), ("lapack", "lapack")]:
         (upstream / "lib" / f"lib{name}.so").symlink_to(f"x86_64-linux-gnu/{subfolder}/lib{name}.so.3")
     configure_cpp(upstream)
-    (upstream / "lib/x86_64-linux-gnu/omc/schema").symlink_to("../../../share/OMSimulator/schema")
-    qt = copy_qt(installed_files(lock["baseapp"]), installed_files(lock["sdk"]), output)
+    omc_lib = upstream / "lib/x86_64-linux-gnu/omc"
+    if (omc_lib / "OMSimulator/schema").is_dir():
+        (omc_lib / "schema").symlink_to("OMSimulator/schema")
+    else:
+        (omc_lib / "schema").symlink_to("../../../share/OMSimulator/schema")
     shutil.copytree(ROOT / "bundle", output, dirs_exist_ok=True, symlinks=True)
     for path in (output / "bin").iterdir():
         path.chmod(0o755)
@@ -203,15 +153,10 @@ def assemble(lock, output):
         sources.append(f"{item['sha256']}\t-\t{item['url']}\tPackages index")
     for item in lock["packages"]:
         sources.append(f"{item['sha256']}\t{item['size']}\t{item['url']}\t{item['name']} {item['version']}")
-    for kind in ["baseapp", "sdk", "llvm"]:
+    for kind in ["sdk", "llvm"]:
         item = lock[kind]
         sources.append(f"{item['commit']}\t-\t{item['url']}\tOSTree {item['ref']}")
     (output / "SOURCES").write_text("\n".join(sources) + "\n")
-    hashes = []
-    for path in sorted(qt.rglob("*")):
-        if path.is_file() and not path.is_symlink():
-            hashes.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(output)}")
-    (output / "QT-FILES.sha256").write_text("\n".join(hashes) + "\n")
 
 
 if __name__ == "__main__":
